@@ -134,6 +134,10 @@ public class MediaFinder
         var dngFiles = supportFiles.Where(sf => RecognizedExtensions.IsDng(sf)).ToList();
 
         // note: expected naming format: abc.DNG is for abc.NEF
+        //
+        // these dngs are produced from the raw file by dxo pureraw (manually - it has no linux build or cli), so the
+        // dng is used for processing in place of the raw.  only the original raw is archived, the dngs are very large
+        // and are cleaned up by hand afterwards.
         foreach (var dng in dngFiles)
         {
             if (sourceImages.TryGetValue(DropExtensionFromFullname(dng), out var media))
