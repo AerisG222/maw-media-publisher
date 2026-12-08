@@ -1,4 +1,5 @@
 using MawMediaPublisher.Metadata;
+using MawMediaPublisher.Models;
 
 namespace MawMediaPublisher.Tests;
 
@@ -27,20 +28,22 @@ public class ExifTests
         Assert.Equal(width, exif.Width);
     }
 
-    // samples were captured in America/New_York (EDT).  the mp4's quicktime date is stored in UTC (23:44:35) and should
-    // be converted to local time so it lines up w/ photo exif dates.  note: depends on the local system time zone.
-    public static TheoryData<string, string> CreateDateSamples => new()
+    // samples were captured in America/New_York (EDT, -04:00).  each resolves to the instant it was taken: the photos
+    // from their offset tags, and the mp4 from its quicktime date, stored in utc (23:44:35).
+    public static TheoryData<string, string> CaptureInstantSamples => new()
     {
-        { Constants.JPG, "2025-10-04 14:30:57" },
-        { Constants.MP4, "2025-10-03 19:44:35" },
+        { Constants.NEF, "2025-10-04T18:29:04.75Z" },
+        { Constants.DNG, "2025-10-04T18:28:49.64Z" },
+        { Constants.JPG, "2025-10-04T18:30:57.915Z" },
+        { Constants.MP4, "2025-10-03T23:44:35Z" },
     };
 
     [Theory]
-    [MemberData(nameof(CreateDateSamples))]
-    public async Task ValidMedia_HasLocalCreateDate(string filename, string expected)
+    [MemberData(nameof(CaptureInstantSamples))]
+    public async Task ValidMedia_HasItsCaptureInstant(string filename, string expectedUtc)
     {
         var exif = await new ExifExporter().Export(new FileInfo(filename));
 
-        Assert.Equal(DateTime.Parse(expected), exif.CreateDate);
+        Assert.Equal(DateTimeOffset.Parse(expectedUtc), exif.CaptureTime?.ToInstant(MediaFile.AssumedTimeZone));
     }
 }

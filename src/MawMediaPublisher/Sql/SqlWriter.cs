@@ -98,7 +98,7 @@ class SqlWriter
                 ) VALUES (
                     {SqlAsString(media.Id)},
                     {SqlMediaType(media.MediaType)},
-                    {SqlDate(media.CreateDate)},
+                    {SqlInstant(media.CreateDate)},
                     {SqlAsString(ADMIN_ID)},
                     {SqlDate(NOW)},
                     {SqlAsString(ADMIN_ID)},
@@ -227,6 +227,11 @@ class SqlWriter
         null => "NULL",
         _ => string.Create(CultureInfo.InvariantCulture, $"'{val.Value:yyyy-MM-dd HH:mm:ss}'")
     };
+
+    // an instant, in utc w/ its offset spelled out, so the database stores it the same whatever its session time
+    // zone.  microseconds are what a timestamptz keeps, and sub-seconds order a burst within one second.
+    internal static string SqlInstant(DateTimeOffset val) =>
+        string.Create(CultureInfo.InvariantCulture, $"'{val.UtcDateTime:yyyy-MM-dd HH:mm:ss.ffffff}+00'");
 
     static string SqlMediaType(MediaType? val) => val switch
     {

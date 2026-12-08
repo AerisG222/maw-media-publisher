@@ -8,17 +8,26 @@ public class ExifInfo
     const string TAG_IMAGE_HEIGHT = "ImageHeight";
     const string TAG_IMAGE_WIDTH = "ImageWidth";
     const string TAG_CREATE_DATE = "CreateDate";
+    const string TAG_OFFSET_TIME = "OffsetTime";
+    const string TAG_DATETIME_ORIGINAL = "DateTimeOriginal";
+    const string TAG_OFFSET_TIME_ORIGINAL = "OffsetTimeOriginal";
+    const string TAG_SUBSEC_DATETIME_ORIGINAL = "SubSecDateTimeOriginal";
     const string TAG_GPS_LATITUDE = "GPSLatitude";
     const string TAG_GPS_LONGITUDE = "GPSLongitude";
     const string GROUP_COMPOSITE = "Composite";
     const string TAG_ROTATION = "Rotation";
+
+    // exif dates, w/ or w/o a fraction of a second
+    static readonly string[] DATE_FORMATS = ["yyyy:MM:dd HH:mm:ss", "yyyy:MM:dd HH:mm:ss.FFFFFFF"];
+    static readonly string[] DATE_FORMATS_WITH_OFFSET = ["yyyy:MM:dd HH:mm:sszzz", "yyyy:MM:dd HH:mm:ss.FFFFFFFzzz"];
 
     public JsonElement Json { get; init; }
     int _height = int.MinValue;
     int _width = int.MinValue;
     decimal? _latitude;
     decimal? _longitude;
-    DateTime _createDate = DateTime.MinValue;
+    CaptureTime? _captureTime;
+    bool _captureTimeRead;
 
     public ExifInfo(JsonElement json)
     {
@@ -77,19 +86,100 @@ public class ExifInfo
         }
     }
 
-    public DateTime CreateDate
+    /*
+        when the media was captured, from the most precise tag the file has:
+
+        - Composite:SubSecDateTimeOriginal - exiftool's combination of DateTimeOriginal, SubSecTimeOriginal and
+          OffsetTimeOriginal (ex: 2025:10:04 14:29:04.75-04:00).  nikon and pixel files have it.  used rather than
+          putting the parts together here, as exiftool reports SubSecTimeOriginal as a number, which loses a leading
+          zero (.05 would read as .5).
+        - DateTimeOriginal, w/ OffsetTimeOriginal when present
+        - CreateDate, w/ OffsetTime when present.  for videos this is the quicktime date, which exiftool has already
+          converted from utc and given an offset (-api QuickTimeUTC)
+
+        the offset is what keeps media in capture order when the device's clock setting changes.  a camera whose
+        daylight saving setting was switched off partway through a shoot records 22:21 -04:00 and then 21:26 -05:00
+        three frames later: out of order as clock times, in order as instants.
+    */
+    public CaptureTime? CaptureTime
     {
         get
         {
-            if (_createDate != DateTime.MinValue)
+            if (_captureTimeRead)
             {
-                return _createDate;
+                return _captureTime;
             }
 
-            _createDate = GetDateTimeFromVal(FindFirstPropertyByName(Json, TAG_CREATE_DATE));
+            _captureTime =
+                ParseCaptureTime(TAG_SUBSEC_DATETIME_ORIGINAL, null)
+                ?? ParseCaptureTime(TAG_DATETIME_ORIGINAL, TAG_OFFSET_TIME_ORIGINAL)
+                ?? ParseCaptureTime(TAG_CREATE_DATE, TAG_OFFSET_TIME);
+            _captureTimeRead = true;
 
-            return _createDate;
+            return _captureTime;
         }
+    }
+
+    CaptureTime? ParseCaptureTime(string dateTag, string? offsetTag)
+    {
+        var date = GetStringFromVal(FindFirstPropertyByName(Json, dateTag));
+
+        if (date == null)
+        {
+            return null;
+        }
+
+        // the value carries its own offset
+        if (
+            DateTimeOffset.TryParseExact(
+                date,
+                DATE_FORMATS_WITH_OFFSET,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AllowWhiteSpaces,
+                out var withOffset
+            )
+        )
+        {
+            return new CaptureTime(withOffset.DateTime, withOffset.Offset);
+        }
+
+        // an invalid placeholder (ex: 0000:00:00 00:00:00) fails here, and is treated as no date
+        if (
+            !DateTime.TryParseExact(
+                date,
+                DATE_FORMATS,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AllowWhiteSpaces,
+                out var local
+            )
+        )
+        {
+            return null;
+        }
+
+        var offset = offsetTag == null ? null : ParseOffset(GetStringFromVal(FindFirstPropertyByName(Json, offsetTag)));
+
+        return new CaptureTime(local, offset);
+    }
+
+    // an exif offset tag, ex: -04:00
+    static TimeSpan? ParseOffset(string? val)
+    {
+        if (
+            val != null
+            && DateTimeOffset.TryParseExact(
+                $"2000:01:01 00:00:00{val.Trim()}",
+                "yyyy:MM:dd HH:mm:sszzz",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out var dto
+            )
+        )
+        {
+            return dto.Offset;
+        }
+
+        return null;
     }
 
     public decimal? Latitude
@@ -199,53 +289,18 @@ public class ExifInfo
         return int.MinValue;
     }
 
-    private static DateTime GetDateTimeFromVal(JsonElement? prop)
+    private static string? GetStringFromVal(JsonElement? prop)
     {
         if (prop == null)
         {
-            return DateTime.MinValue;
+            return null;
         }
 
         var valElem = prop.Value.ValueKind == JsonValueKind.Object && prop.Value.TryGetProperty("val", out var v)
             ? v
             : default;
 
-        if (valElem.ValueKind != JsonValueKind.String)
-        {
-            return DateTime.MinValue;
-        }
-
-        var val = valElem.GetString();
-
-        // dates w/ an offset (ex: quicktime dates converted to local time: 2025:10:03 19:44:35-04:00) - use the local
-        // wall clock time, to match photo exif dates which do not include an offset
-        if (
-            DateTimeOffset.TryParseExact(
-                val,
-                "yyyy:MM:dd HH:mm:sszzz",
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AllowWhiteSpaces,
-                out var dto
-            )
-        )
-        {
-            return dto.DateTime;
-        }
-
-        if (
-            DateTime.TryParseExact(
-                val,
-                "yyyy:MM:dd HH:mm:ss",
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AllowWhiteSpaces,
-                out var dt
-            )
-        )
-        {
-            return dt;
-        }
-
-        return DateTime.MinValue;
+        return valElem.ValueKind == JsonValueKind.String ? valElem.GetString() : null;
     }
 
     private static decimal? GetDecimalFromNum(JsonElement? prop)
