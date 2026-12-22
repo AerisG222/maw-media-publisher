@@ -144,7 +144,11 @@ class SqlWriter
 
     static async Task WriteCategoryMedia(StreamWriter writer, Category category)
     {
-        var isTeaser = true;
+        // the first media is the teaser, unless the category already has one.  it never does as written, as the
+        // category is created above - but this file is sometimes edited to add media to an existing category, and a
+        // second teaser would make the category show up twice (maw-media allows only one per category)
+        var isTeaser =
+            $"NOT EXISTS (SELECT 1 FROM media.category_media WHERE category_id = {SqlAsString(category.Id)} AND is_teaser)";
 
         foreach (var media in category.Media)
         {
@@ -163,7 +167,7 @@ class SqlWriter
                     {SqlAsString(category.Id)},
                     {SqlAsString(media.Id)},
                     {SqlAsString(media.Slug)},
-                    {SqlNonString(isTeaser)},
+                    {isTeaser},
                     {SqlDate(NOW)},
                     {SqlAsString(ADMIN_ID)},
                     {SqlDate(NOW)},
@@ -172,7 +176,7 @@ class SqlWriter
 
                 """);
 
-            isTeaser = false;
+            isTeaser = "false";
         }
     }
 
